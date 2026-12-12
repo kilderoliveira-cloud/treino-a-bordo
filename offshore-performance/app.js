@@ -122,6 +122,21 @@ function history(){
 function reports(){
  const ship=stats('ship'),home=stats('home');
  let html='<h2>Relatórios e evolução</h2><div class="grid"><div class="stat"><small>Sessões embarcadas</small><strong>'+ship.count+'</strong></div><div class="stat"><small>Sessões em folga</small><strong>'+home.count+'</strong></div><div class="stat"><small>Tempo total</small><strong>'+Math.round((ship.duration+home.duration)/60000)+' min</strong></div><div class="stat"><small>Volume total estimado</small><strong>'+Math.round(ship.volume+home.volume).toLocaleString('pt-BR')+' kg</strong></div></div>';
+ const cyc=getCycle(),begin=dayNumber(state.config.embarkDate)+cyc.first,end=begin+14;
+ const embarkSessions=state.history.filter(h=>h.context==='ship'&&dayNumber(h.date.slice(0,10))>=begin&&dayNumber(h.date.slice(0,10))<end);
+ const embarkMinutes=Math.round(embarkSessions.reduce((s,h)=>s+(h.duration||0),0)/60000);
+ const averageEnergy=state.checkins.slice(-14).filter(x=>typeof x.energy==='number');
+ const avg=averageEnergy.length?(averageEnergy.reduce((s,x)=>s+x.energy,0)/averageEnergy.length).toFixed(1):'—';
+ html+='<div class="card"><h3>Resumo do ciclo offshore</h3><p class="muted">Embarque '+dateOfOffset(state.config.embarkDate,cyc.first)+' até '+dateOfOffset(state.config.embarkDate,cyc.first+13)+'</p><div class="grid"><div class="stat"><small>Treinos do ciclo</small><strong>'+embarkSessions.length+'</strong></div><div class="stat"><small>Tempo treinado</small><strong>'+embarkMinutes+' min</strong></div><div class="stat"><small>Meta do embarque</small><strong>'+state.config.goalShip+'</strong></div><div class="stat"><small>Disposição recente</small><strong>'+avg+(avg==='—'?'':'/10')+'</strong></div></div><p><button data-action="print" class="primary no-print">Gerar relatório de desembarque (PDF)</button></p></div>';
+ const insights=[];
+ if(!state.history.length)insights.push('Registre sua primeira sessão para iniciar a análise.');
+ else {
+  if(ship.count>home.count)insights.push('Há mais sessões registradas durante os embarques do que nas folgas.');
+  else if(home.count>ship.count)insights.push('Há mais sessões registradas nas folgas do que durante os embarques.');
+  if(averageEnergy.length>=3&&Number(avg)<=4)insights.push('A disposição média dos check-ins recentes está baixa. Observe sua recuperação e converse com seu treinador.');
+  if(state.history.length>=4)insights.push('Compare cargas do mesmo exercício e a percepção de esforço antes de discutir ajustes de treinamento.');
+ }
+ html+='<div class="card"><h3>Análise do treinamento</h3><p class="muted">Resumo descritivo baseado nos registros locais; sem diagnóstico ou prescrição.</p>'+insights.map(s=>'<p>• '+esc(s)+'</p>').join('')+'</div>';
  const max=Math.max(ship.count,home.count,1);html+='<div class="card"><h3>Comparativo embarque × folga</h3>'+[['Embarque',ship.count,''],['Folga',home.count,'bluebar']].map(([t,n,k])=>'<div class="chartrow"><span>'+t+'</span><div class="bar '+k+'"><span style="width:'+(n/max*100)+'%"></span></div><b>'+n+'</b></div>').join('')+'<p class="muted">Indicadores calculados exclusivamente a partir dos treinos registrados.</p></div>';
  let exercises=new Map();for(const h of state.history){for(const e of h.entries||[]){const valid=(e.sets||[]).map(s=>Number(String(s.load||'').replace(',','.'))).filter(n=>Number.isFinite(n)&&n>0);if(!valid.length)continue;const key=e.name;let a=exercises.get(key)||[];a.push({date:h.date,load:Math.max(...valid)});exercises.set(key,a)}}
  html+='<div class="card"><h3>Evolução de carga</h3><p class="muted">Maior carga registrada por sessão; não é recomendação de progressão.</p><div class="field"><label>Exercício</label><select id="exerciseTrend"><option value="">Selecione</option>'+[...exercises.keys()].map(k=>'<option '+(state.trend===k?'selected':'')+'>'+esc(k)+'</option>').join('')+'</select></div>';
