@@ -76,9 +76,12 @@ function panel(){
  for(let i=0;i<c.len;i++)html+='<div class="day '+(i<14?'ship':'home')+(i===c.position?' today':'')+'"><span>'+dateOfOffset(cfg.embarkDate,c.first+i).slice(0,5)+'</span>'+(i+1)+'</div>';
  html+='</div><p class="muted">Desembarque: '+dateOfOffset(cfg.embarkDate,c.first+14)+' • Novo embarque: '+dateOfOffset(cfg.embarkDate,c.first+c.len)+'</p></div>';
  const todays=state.checkins.filter(x=>x.date===localDate()).at(-1);
- html+='<div class="card"><h3>Check-in antes do treino</h3><p class="muted">Registre sono, disposição e fadiga. Indicadores subjetivos, não prescrição médica.</p><div class="formgrid"><div class="field"><label>Qualidade do sono</label><select id="checkSleep"><option>Bom</option><option>Regular</option><option>Ruim</option></select></div><div class="field"><label>Disposição (0–10)</label><input id="checkEnergy" type="number" min="0" max="10" value="'+(todays?.energy??7)+'"></div><div class="field"><label>Fadiga (0–10)</label><input id="checkFatigue" type="number" min="0" max="10" value="'+(todays?.fatigue??3)+'"></div></div><p><button data-action="checkin" class="primary">Salvar check-in</button></p>'+(todays?'<small>Último registro: '+esc(todays.sleep)+' • disposição '+todays.energy+'/10 • fadiga '+todays.fatigue+'/10</small>':'')+'</div>';
+ const rating=v=>Math.max(1,Math.min(5,Math.round(1+Number(v)*0.4)));
+ const choices=(id,items,selected)=>'<div class="check-options" style="--choices:'+items.length+'">'+items.map(([value,label])=>'<label class="check-choice"><input type="radio" name="'+id+'" value="'+esc(value)+'" '+(String(value)===String(selected)?'checked':'')+'><span>'+esc(label)+'</span></label>').join('')+'</div>';
+ const levels=[1,2,3,4,5].map(n=>[n,n]);
+ html+='<div class="card check-card"><h3>Como você está hoje?</h3><p class="muted">Check-in antes do treino • Respostas armazenadas neste navegador.</p><fieldset><legend>Qualidade do sono</legend>'+choices('checkSleep',[['Ruim','Ruim'],['Regular','Ok'],['Bom','Bom']],todays?.sleep||'Bom')+'</fieldset><fieldset><legend>Disposição</legend>'+choices('checkEnergy',levels,todays?rating(todays.energy):4)+'<div class="check-ends"><small>Sem energia</small><small>Muito disposto</small></div></fieldset><fieldset><legend>Fadiga</legend>'+choices('checkFatigue',levels,todays?rating(todays.fatigue):2)+'<div class="check-ends"><small>Descansado</small><small>Exausto</small></div></fieldset><p><button data-action="checkin" class="primary">Salvar check-in</button></p>'+(todays?'<small>Último registro: '+esc(todays.sleep==='Regular'?'Ok':todays.sleep)+' • disposição '+rating(todays.energy)+'/5 • fadiga '+rating(todays.fatigue)+'/5</small>':'')+'</div>';
  html+='<div class="card"><h3>Próximo treino</h3><p>Ficha ativa: <strong>'+esc(activeProgram()?.name)+'</strong></p><button data-action="screen" data-val="Treinar" class="primary">▶ Abrir treinos</button></div>';
- $('#content').innerHTML=html;if(todays)$('#checkSleep').value=todays.sleep;
+ $('#content').innerHTML=html;
 }
 function train(){
  const p=activeProgram(),w=activeWorkout();
@@ -165,7 +168,7 @@ function buttonAction(target){
  case 'sessionpause':{let d=draft();if(d.session?.started){d.session.elapsed=elapsed(d);d.session.started=0;save();train()}break}
  case 'finish':finish();break;
  case 'rest':restStart(+target.dataset.seconds);break;
- case 'checkin':{const x={date:localDate(),context:context(),sleep:$('#checkSleep').value,energy:safeNum($('#checkEnergy').value,0,10),fatigue:safeNum($('#checkFatigue').value,0,10)};state.checkins.push(x);save();panel();notice('Check-in salvo neste dispositivo.');break}
+ case 'checkin':{const x={date:localDate(),context:context(),sleep:$('input[name="checkSleep"]:checked').value,energy:(Number($('input[name="checkEnergy"]:checked').value)-1)*2.5,fatigue:(Number($('input[name="checkFatigue"]:checked').value)-1)*2.5};state.checkins.push(x);save();panel();notice('Check-in salvo neste dispositivo.');break}
  case 'saveconfig':{const d=$('#embarkDate').value;if(!d)throw Error('Informe a data de embarque.');state.config={...state.config,scale:Number($('#scale').value),embarkDate:d,shift:$('#shift').value,goalShip:safeNum($('#goalShip').value,1,14),goalHome:safeNum($('#goalHome').value,1,21)};save();layout();notice('Escala atualizada.');break}
  case 'activate':state.selected[context()]=id;tab=Object.keys(activeProgram().workouts)[0]||'A';save();layout();notice('Ficha ativada para '+labelContext(context())+'.');break;
  case 'newprogram':createProgram(false);break;
