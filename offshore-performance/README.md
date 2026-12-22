@@ -33,13 +33,15 @@ O arquivo exemplo está em `exemplo-ficha.csv`.
 ## Segurança e limites
 Os registros ficam apenas em `localStorage` **neste navegador/perfil**, sem sincronização automática entre aparelhos. Exporte backups antes de limpar dados, trocar de aparelho ou reinstalar. GitHub é público e contém apenas o aplicativo e a ficha de exemplo, não seus registros pessoais.
 
-Não há conexão com Apple Watch, serviço remoto de IA, reconhecimento confiável de PDFs digitalizados ou sincronização em nuvem. O painel usa indicadores locais descritivos e não prescreve cargas. Em caso de sintomas e limitações físicas, siga a orientação do treinador e de profissionais de saúde.
+Offshore Connect permite importar localmente resumos de treinos do Apple Saúde (XML) ou JSON compatível com Atalhos/HealthKit. Não há conexão direta ou automática com o Apple Watch. Consulte [o guia de configuração](OFFSHORE-CONNECT.md). O backup inclui dados Apple vinculados. Não há serviço remoto de IA, reconhecimento confiável de PDFs digitalizados ou sincronização em nuvem. O painel usa indicadores locais descritivos e não prescreve cargas. Em caso de sintomas e limitações físicas, siga a orientação do treinador e de profissionais de saúde.
 
 ## Manutenção técnica
 - `index.html`: estrutura do aplicativo
 - `style.css`: identidade visual original
 - `treinos-base.js`: treino original A/B/C/D
 - `app.js`: lógica e armazenamento local
+- `connect.js`: validação de importações Apple (XML/JSON)
+- `ios/OffshoreConnectApp.swift`: fonte auxiliar iOS, requer Xcode e testes no dispositivo
 - `sw.js`: cache de arquivos offline (aumentar o nome da versão quando atualizar os arquivos)
 - `manifest.webmanifest`: instalação do app.
 
