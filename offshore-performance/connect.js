@@ -62,5 +62,20 @@ function parse(text){
  if(typeof text!=='string'||text.length>LIMIT)throw Error('Arquivo excede o limite de 30 MB.');
  text=text.trim();return text.startsWith('<')?parseXML(text):parseJSON(text);
 }
-root.OffshoreConnect={parse,same,LIMIT};
+// Only unambiguous one-to-one matches; never overwrite, and never infer a match
+// from an activity type or from a distant session. The UI must ask confirmation.
+function suggest(workouts,history){
+ const candidates=workouts.filter(w=>!history.some(h=>same(h.appleWorkout,w)) && workouts.filter(x=>same(x,w)).length===1);
+ const sessions=history.filter(h=>h.id&&Number.isFinite(Date.parse(h.date)));
+ const eligible=(w,h)=>Math.abs(Date.parse(h.date)-Date.parse(w.end))<=15*60000;
+ return candidates.flatMap(w=>{
+  const matches=sessions.filter(h=>eligible(w,h));
+  if(matches.length!==1||matches[0].appleWorkout)return [];
+  const h=matches[0];
+  // All workout rows count as competing evidence, even duplicate rows.
+  if(workouts.filter(x=>eligible(x,h)).length!==1 || history.filter(x=>x.id===h.id).length!==1)return [];
+  return [{workout:w,sessionId:h.id}];
+ });
+}
+root.OffshoreConnect={parse,same,suggest,LIMIT};
 })(typeof window==='undefined'?globalThis:window);

@@ -126,20 +126,44 @@ function connectMetrics(w){
 }
 function connectCard(){
  const count=state.history.filter(h=>h.appleWorkout).length;
- return '<section class="card no-print" id="connectCard"><h3>Offshore Connect</h3><p class="muted">Apple Watch / Apple Saúde • Importação local (sem conexão direta). '+count+' sessão(ões) vinculada(s).</p><details id="connectDetails"><summary>Importar dados do treino</summary><p class="muted">Selecione um JSON Offshore Connect ou o export.xml descompactado do app Saúde (até 30 MB). Apenas o treino escolhido será salvo; não há envio ao servidor.</p><label for="connectFile">Arquivo de treino</label><input id="connectFile" type="file" accept=".json,.xml,application/json,text/xml,application/xml"><p><button data-action="connectread">Ler arquivo</button></p><div id="connectPreview"></div><p><a href="./OFFSHORE-CONNECT.html" target="_blank" rel="noopener noreferrer">Instruções para Apple Saúde, Atalhos e HealthKit</a></p></details></section>';
+ return '<section class="card no-print" id="connectCard"><h3>Offshore Connect</h3><p class="muted">Apple Watch / Apple Saúde • Importação local (sem conexão direta). '+count+' sessão(ões) vinculada(s).</p><details id="connectDetails"><summary>Importar dados do treino</summary><p class="muted">Selecione um JSON Offshore Connect ou o export.xml descompactado do app Saúde (até 30 MB). Apenas os treinos que você confirmar serão salvos; não há envio ao servidor.</p><label for="connectFile">Arquivo de treino</label><input id="connectFile" type="file" accept=".json,.xml,application/json,text/xml,application/xml"><p><button data-action="connectread">Ler arquivo</button></p><div id="connectPreview"></div><p><a href="./OFFSHORE-CONNECT.html" target="_blank" rel="noopener noreferrer">Instruções para Apple Saúde, Atalhos e HealthKit</a></p></details></section>';
 }
 function renderConnectPreview(skipped=0){
  const p=$('#connectPreview');if(!p)return;
  if(!connectPreview.length){p.innerHTML='';return}
  p.innerHTML='<p class="muted">'+connectPreview.length+' treino(s) disponível(is). '+(skipped?skipped+' ignorado(s) por incompatibilidade ou limite.':'')+'</p><label for="connectWorkout">Treino Apple</label><select id="connectWorkout">'+connectPreview.map((w,i)=>'<option value="'+i+'">'+esc(new Date(w.end).toLocaleString('pt-BR')+' • '+w.activity)+'</option>').join('')+'</select><div id="connectSelection"></div><label for="connectSession">Vincular à sessão Offshore</label><select id="connectSession"><option value="">Selecione a sessão já salva</option>'+state.history.slice().reverse().map(h=>'<option value="'+esc(h.id)+'">'+esc(new Date(h.date).toLocaleString('pt-BR')+' • Treino '+h.tab+' • '+labelContext(h.context)+(h.appleWorkout?' (já vinculado)':''))+'</option>').join('')+'</select><p><button class="primary" data-action="connectlink">Vincular ao histórico</button> <button data-action="connectcancel">Descartar arquivo</button></p><small>Confira se os horários e o treino correspondem. Nenhuma série, carga ou duração do cronômetro será alterada.</small>';
  showConnectSelection();
+ renderConnectSuggestions();
 }
 function showConnectSelection(){
  const w=connectPreview[Number($('#connectWorkout')?.value)],p=$('#connectSelection');if(!w||!p)return;
  p.innerHTML='<p class="muted">'+esc(sourceLabel(w.source))+' • '+esc(new Date(w.start).toLocaleString('pt-BR'))+' a '+esc(new Date(w.end).toLocaleString('pt-BR'))+'</p>'+connectMetrics(w);
- const available=state.history.filter(h=>!h.appleWorkout&&Math.abs(Date.parse(h.date)-Date.parse(w.end))<=2*3600000).sort((a,b)=>Math.abs(Date.parse(a.date)-Date.parse(w.end))-Math.abs(Date.parse(b.date)-Date.parse(w.end)));
- // Sugestão apenas quando existe uma candidata inequívoca.
- if($('#connectSession'))$('#connectSession').value=available.length===1?available[0].id:'';
+ const match=OffshoreConnect.suggest(connectPreview,state.history).find(m=>m.workout===w);
+ if($('#connectSession'))$('#connectSession').value=match?.sessionId||'';
+}
+function renderConnectSuggestions(){
+ const p=$('#connectPreview');if(!p)return;
+ const matches=OffshoreConnect.suggest(connectPreview,state.history);
+ if(!matches.length)return;
+ p.insertAdjacentHTML('beforeend','<hr><h3>Correspondências sugeridas ('+matches.length+')</h3><p class="muted">Horários de término com até 15 minutos de diferença e correspondência única. Confira cada par antes de confirmar.</p>'+matches.map(m=>{const h=state.history.find(x=>x.id===m.sessionId);return '<label style="display:block;margin:8px 0"><input type="checkbox" class="connect-match" data-session="'+esc(m.sessionId)+'"> '+esc(m.workout.activity+' • '+new Date(m.workout.end).toLocaleString('pt-BR')+' → Treino '+h.tab+' • '+new Date(h.date).toLocaleString('pt-BR'))+'</label>'}).join('')+'<button class="primary" data-action="connectbatch">Vincular selecionados</button>');
+}
+function afterConnect(){
+ connectPreview=connectPreview.filter(w=>!state.history.some(h=>OffshoreConnect.same(h.appleWorkout,w)));
+ history();
+ if(connectPreview.length){$('#connectDetails').open=true;renderConnectPreview();}
+}
+function linkConnectBatch(){
+ const selected=new Set(Array.from(document.querySelectorAll('.connect-match:checked')).map(el=>el.dataset.session));
+ const matches=OffshoreConnect.suggest(connectPreview,state.history).filter(m=>selected.has(m.sessionId));
+ if(!matches.length)throw Error('Selecione ao menos uma correspondência válida.');
+ if(!confirm('Vincular '+matches.length+' par(es) conferidos? Os treinos originais serão preservados.'))return;
+ const now=new Date().toISOString();
+ const updated=matches.map(m=>({h:state.history.find(h=>h.id===m.sessionId),w:m.workout}));
+ for(const {h,w} of updated)h.appleWorkout={...w,importedAt:now};
+ try{localStorage.setItem(KEY,JSON.stringify(state))}
+ catch(e){for(const {h} of updated)delete h.appleWorkout;throw Error('Não foi possível salvar localmente. Nenhuma vinculação foi mantida.');}
+ afterConnect();notice(matches.length+' treino(s) Apple vinculado(s) localmente.');
+
 }
 async function readConnect(){
  const file=$('#connectFile')?.files?.[0],token=++connectReadToken;
@@ -164,7 +188,7 @@ function linkConnect(){
  if(state.history.some(x=>x!==h&&OffshoreConnect.same(x.appleWorkout,w)))throw Error('Este treino Apple já está vinculado a outra sessão.');
  if(h.appleWorkout&&OffshoreConnect.same(h.appleWorkout,w)){notice('Este treino já está vinculado a esta sessão.');return}
  if(!confirm((h.appleWorkout?'Substituir os dados Apple desta sessão?':'Vincular os dados Apple à sessão escolhida?')+' As séries e o cronômetro originais serão preservados.'))return;
- commitConnect(h,{...w,importedAt:new Date().toISOString()});connectPreview=[];history();notice('Dados Apple vinculados e salvos somente neste navegador.');
+ commitConnect(h,{...w,importedAt:new Date().toISOString()});afterConnect();notice('Dados Apple vinculados e salvos somente neste navegador.');
 }
 function unlinkConnect(id){
  const h=state.history.find(x=>x.id===id);if(!h?.appleWorkout)return;
@@ -244,6 +268,7 @@ function buttonAction(target){
  case 'migrate':migrateLegacy();break;
  case 'connectread':readConnect();break;
  case 'connectlink':linkConnect();break;
+ case 'connectbatch':linkConnectBatch();break;
  case 'connectcancel':connectPreview=[];connectReadToken++;history();notice('Arquivo descartado sem salvar.');break;
  case 'connectunlink':unlinkConnect(id);break;
  case 'print':window.print();break;

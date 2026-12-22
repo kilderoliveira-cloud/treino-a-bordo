@@ -1,10 +1,10 @@
-// Offshore Connect — exemplo de app iOS SwiftUI, iOS 17+.
-// Crie um projeto App no Xcode, habilite HealthKit e substitua o arquivo App.
+// Offshore Connect — iOS 17+, HealthKit de leitura e App Intents.
 import SwiftUI
 import HealthKit
 import UniformTypeIdentifiers
+import AppIntents
 
-struct WorkoutExport: Codable {
+struct WorkoutExport: Codable, Sendable {
     let id: String
     let activity: String
     let start: Date
@@ -14,9 +14,9 @@ struct WorkoutExport: Codable {
     let avgHeartRateBpm: Double?
     let maxHeartRateBpm: Double?
 }
-struct Envelope: Codable {
-    let schema = "offshore-connect/v1"
-    let source = "healthkit"
+struct Envelope: Encodable {
+    let schema: String = "offshore-connect/v1"
+    let source: String = "healthkit"
     let workouts: [WorkoutExport]
 }
 struct JSONDocument: FileDocument {
@@ -33,7 +33,6 @@ struct JSONDocument: FileDocument {
 }
 @MainActor
 final class ExportModel: ObservableObject {
-    let store = HKHealthStore()
     @Published var workouts: [WorkoutExport] = []
     @Published var message = "Nenhum acesso solicitado."
     @Published var busy = false
@@ -41,30 +40,46 @@ final class ExportModel: ObservableObject {
         busy = true
         workouts = []
         defer { busy = false }
+        do {
+            let reader = try HealthReader()
+            try await reader.authorize()
+            workouts = try await reader.recent(hours: 30 * 24, limit: 100)
+            message = workouts.isEmpty ? "Nenhum treino acessível. Confira a autorização, a sincronização do relógio e os últimos 30 dias." : "Selecione um treino para exportar localmente."
+        } catch { message = "Não foi possível consultar os treinos: \(error.localizedDescription)" }
+    }
+}
+
+@MainActor
+struct HealthReader {
+    let store = HKHealthStore()
+    let energy: HKQuantityType
+    let heart: HKQuantityType
+    init() throws {
         guard HKHealthStore.isHealthDataAvailable(),
               let energy = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned),
               let heart = HKObjectType.quantityType(forIdentifier: .heartRate) else {
-            message = "HealthKit indisponível neste dispositivo."
-            return
+            throw ConnectError.unavailable
         }
-        do {
-            let type = HKObjectType.workoutType()
-            let read: Set<HKObjectType> = [type, energy, heart]
-            try await store.requestAuthorization(toShare: [], read: read)
-            let predicate = HKQuery.predicateForSamples(withStart: Calendar.current.date(byAdding: .day, value: -30, to: Date()), end: Date(), options: .strictStartDate)
-            let descriptor = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 100)
-            let rows = try await descriptor.result(for: store)
-            let bpm = HKUnit.count().unitDivided(by: .minute())
-            workouts = rows.map { w in
-                WorkoutExport(id: w.uuid.uuidString,
-                    activity: activityName(w.workoutActivityType), start: w.startDate, end: w.endDate,
-                    durationSec: w.duration,
-                    activeEnergyKcal: w.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()),
-                    avgHeartRateBpm: w.statistics(for: heart)?.averageQuantity()?.doubleValue(for: bpm),
-                    maxHeartRateBpm: w.statistics(for: heart)?.maximumQuantity()?.doubleValue(for: bpm))
-            }
-            message = workouts.isEmpty ? "Nenhum treino acessível. Confira a autorização, a sincronização do relógio e os últimos 30 dias." : "Selecione um treino para exportar localmente."
-        } catch { message = "Não foi possível consultar os treinos: \(error.localizedDescription)" }
+        self.energy = energy
+        self.heart = heart
+    }
+    func authorize() async throws {
+        let read: Set<HKObjectType> = [HKObjectType.workoutType(), energy, heart]
+        try await store.requestAuthorization(toShare: [], read: read)
+    }
+    func recent(hours: Int, limit: Int) async throws -> [WorkoutExport] {
+        let now = Date()
+        let since = now.addingTimeInterval(-Double(hours) * 3600)
+        let predicate = HKQuery.predicateForSamples(withStart: since, end: now, options: .strictEndDate)
+        let descriptor = HKSampleQueryDescriptor<HKWorkout>(predicates: [.workout(predicate)], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: limit)
+        let rows = try await descriptor.result(for: store)
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        return rows.filter { $0.duration > 0 && $0.endDate > $0.startDate }.map { w in
+            WorkoutExport(id: w.uuid.uuidString, activity: activityName(w.workoutActivityType), start: w.startDate, end: w.endDate, durationSec: w.duration,
+                activeEnergyKcal: w.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()),
+                avgHeartRateBpm: w.statistics(for: heart)?.averageQuantity()?.doubleValue(for: bpm),
+                maxHeartRateBpm: w.statistics(for: heart)?.maximumQuantity()?.doubleValue(for: bpm))
+        }
     }
     func activityName(_ type: HKWorkoutActivityType) -> String {
         switch type {
@@ -78,6 +93,40 @@ final class ExportModel: ObservableObject {
         }
     }
 }
+enum ConnectError: LocalizedError {
+    case unavailable, empty
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "HealthKit indisponível neste dispositivo."
+        case .empty: return "Nenhum treino recente acessível. Abra o Offshore Connect, autorize a leitura, aguarde a sincronização do relógio e tente novamente com o iPhone desbloqueado."
+        }
+    }
+}
+func encodeWorkouts(_ workouts: [WorkoutExport]) throws -> Data {
+    guard !workouts.isEmpty else { throw ConnectError.empty }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    return try encoder.encode(Envelope(workouts: workouts))
+}
+
+// Exposta no app Atalhos após instalar e abrir o app auxiliar.
+// Não solicita permissões em segundo plano; a autorização inicial ocorre na tela do app.
+// Exporta a janela de 24h, evitando presumir qual foi o último treino sincronizado.
+struct ExportRecentWorkoutsIntent: AppIntent {
+    static var title: LocalizedStringResource = "Exportar treinos recentes"
+    static var description = IntentDescription("Gera um JSON privado de até 50 treinos das últimas 24 horas para importar no Offshore Performance.")
+    static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        let reader = try HealthReader()
+        let workouts = try await reader.recent(hours: 24, limit: 50)
+        let data = try encodeWorkouts(workouts)
+        return .result(value: IntentFile(data: data, filename: "offshore-connect.json", type: .json))
+    }
+}
+
 struct ConnectView: View {
     @StateObject private var model = ExportModel()
     @State private var document = JSONDocument(data: Data())
@@ -88,14 +137,16 @@ struct ConnectView: View {
                 Text("Leitura local. Nenhum dado é enviado ao servidor.")
                 Button("Consultar treinos do Apple Saúde") { Task { await model.load() } }.disabled(model.busy)
                 Text(model.message)
+                if !model.workouts.isEmpty {
+                    Button("Exportar todos os treinos listados") {
+                        export(model.workouts)
+                    }
+                }
+                Text("Atalhos: use a ação Exportar treinos recentes após autorizar o Saúde. Salve a saída em Arquivos > No Meu iPhone.")
+                    .font(.caption)
                 ForEach(model.workouts, id: \.id) { w in
                     Button {
-                        do {
-                            let encoder = JSONEncoder()
-                            encoder.dateEncodingStrategy = .iso8601
-                            document = JSONDocument(data: try encoder.encode(Envelope(workouts: [w])))
-                            exporting = true
-                        } catch { model.message = "Falha ao gerar JSON." }
+                        export([w])
                     } label: {
                         VStack(alignment: .leading) {
                             Text(w.activity)
@@ -113,6 +164,12 @@ struct ConnectView: View {
                 }
             }
         }
+    }
+    private func export(_ workouts: [WorkoutExport]) {
+        do {
+            document = JSONDocument(data: try encodeWorkouts(workouts))
+            exporting = true
+        } catch { model.message = "Falha ao gerar JSON." }
     }
 }
 @main
