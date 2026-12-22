@@ -80,6 +80,7 @@ function panel(){
  const choices=(id,items,selected)=>'<div class="check-options" style="--choices:'+items.length+'">'+items.map(([value,label])=>'<label class="check-choice"><input type="radio" name="'+id+'" value="'+esc(value)+'" '+(String(value)===String(selected)?'checked':'')+'><span>'+esc(label)+'</span></label>').join('')+'</div>';
  const levels=[1,2,3,4,5].map(n=>[n,n]);
  html+='<div class="card check-card"><h3>Como você está hoje?</h3><p class="muted">Check-in antes do treino • Respostas armazenadas neste navegador.</p><fieldset><legend>Qualidade do sono</legend>'+choices('checkSleep',[['Ruim','Ruim'],['Regular','Ok'],['Bom','Bom']],todays?.sleep||'Bom')+'</fieldset><fieldset><legend>Disposição</legend>'+choices('checkEnergy',levels,todays?rating(todays.energy):4)+'<div class="check-ends"><small>Sem energia</small><small>Muito disposto</small></div></fieldset><fieldset><legend>Fadiga</legend>'+choices('checkFatigue',levels,todays?rating(todays.fatigue):2)+'<div class="check-ends"><small>Descansado</small><small>Exausto</small></div></fieldset><p><button data-action="checkin" class="primary">Salvar check-in</button></p>'+(todays?'<small>Último registro: '+esc(todays.sleep==='Regular'?'Ok':todays.sleep)+' • disposição '+rating(todays.energy)+'/5 • fadiga '+rating(todays.fatigue)+'/5</small>':'')+'</div>';
+ html+='<div class="card"><h3>Offshore Connect</h3><p class="muted">Importe os dados Apple Watch / Saúde após salvar seu treino.</p><button data-action="screen" data-val="Histórico">Importar no histórico</button></div>';
  html+='<div class="card"><h3>Próximo treino</h3><p>Ficha ativa: <strong>'+esc(activeProgram()?.name)+'</strong></p><button data-action="screen" data-val="Treinar" class="primary">▶ Abrir treinos</button></div>';
  $('#content').innerHTML=html;
 }
@@ -116,10 +117,69 @@ function programs(){
  if(editing){let p=state.programs.find(x=>x.id===editing.id);if(p){let w=p.workouts[editing.tab]||{title:'Novo treino',mobility:[],exercises:[]};html+='<div class="card" id="editor"><h3>Editar • '+esc(p.name)+'</h3><div class="formgrid"><div class="field"><label>Nome da ficha</label><input id="editProgramName" value="'+esc(p.name)+'"></div><div class="field"><label>Treino</label><select id="editTab">'+Object.keys(p.workouts).map(t=>'<option '+(editing.tab===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div><div class="field"><label>Nome do treino</label><input id="editWorkoutName" value="'+esc(w.title)+'"></div></div><p><button class="primary" data-action="saveprogrammeta">Salvar nomes</button></p><h3>Mobilidade</h3>'+w.mobility.map(e=>'<div class="card compact"><strong>'+esc(e.name)+'</strong> · '+esc(e.reps)+'<div class="btnrow"><button data-action="edititem" data-kind="mobility" data-id="'+esc(e.id)+'">Editar</button><button data-action="removeitem" data-kind="mobility" data-id="'+esc(e.id)+'">Excluir</button></div></div>').join('')+'<button data-action="additem" data-kind="mobility">+ Mobilidade</button><h3>Treino principal</h3>'+w.exercises.map(e=>'<div class="card compact"><strong>'+esc(e.name)+'</strong><p class="muted">'+e.sets+' × '+esc(e.reps)+' • '+fmt(e.rest)+'</p><div class="btnrow"><button data-action="edititem" data-kind="exercises" data-id="'+esc(e.id)+'">Editar</button><button data-action="removeitem" data-kind="exercises" data-id="'+esc(e.id)+'">Excluir</button></div></div>').join('')+'<button data-action="additem" data-kind="exercises">+ Exercício</button></div>'}}
  $('#content').innerHTML=html;
 }
+let connectPreview=[];
+let connectReadToken=0;
+const sourceLabel=s=>({'healthkit':'HealthKit (arquivo)','ios-shortcut':'Atalhos iOS (arquivo)','apple-health-xml':'Apple Saúde (XML)'}[s]||'Arquivo local');
+const metric=(v,unit)=>v==null?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:1})+' '+unit;
+function connectMetrics(w){
+ return '<div class="grid connect-grid"><div class="stat"><small>Duração Apple</small><strong>'+fulltime(w.durationSec*1000)+'</strong></div><div class="stat"><small>Calorias ativas</small><strong>'+metric(w.activeEnergyKcal,'kcal')+'</strong></div><div class="stat"><small>FC média</small><strong>'+metric(w.avgHeartRateBpm,'bpm')+'</strong></div><div class="stat"><small>FC máxima</small><strong>'+metric(w.maxHeartRateBpm,'bpm')+'</strong></div><div class="stat"><small>Esforço informado</small><strong>'+metric(w.effortScore,'/10')+'</strong></div></div>';
+}
+function connectCard(){
+ const count=state.history.filter(h=>h.appleWorkout).length;
+ return '<section class="card no-print" id="connectCard"><h3>Offshore Connect</h3><p class="muted">Apple Watch / Apple Saúde • Importação local (sem conexão direta). '+count+' sessão(ões) vinculada(s).</p><details id="connectDetails"><summary>Importar dados do treino</summary><p class="muted">Selecione um JSON Offshore Connect ou o export.xml descompactado do app Saúde (até 30 MB). Apenas o treino escolhido será salvo; não há envio ao servidor.</p><label for="connectFile">Arquivo de treino</label><input id="connectFile" type="file" accept=".json,.xml,application/json,text/xml,application/xml"><p><button data-action="connectread">Ler arquivo</button></p><div id="connectPreview"></div><p><a href="./OFFSHORE-CONNECT.html" target="_blank" rel="noopener noreferrer">Instruções para Apple Saúde, Atalhos e HealthKit</a></p></details></section>';
+}
+function renderConnectPreview(skipped=0){
+ const p=$('#connectPreview');if(!p)return;
+ if(!connectPreview.length){p.innerHTML='';return}
+ p.innerHTML='<p class="muted">'+connectPreview.length+' treino(s) disponível(is). '+(skipped?skipped+' ignorado(s) por incompatibilidade ou limite.':'')+'</p><label for="connectWorkout">Treino Apple</label><select id="connectWorkout">'+connectPreview.map((w,i)=>'<option value="'+i+'">'+esc(new Date(w.end).toLocaleString('pt-BR')+' • '+w.activity)+'</option>').join('')+'</select><div id="connectSelection"></div><label for="connectSession">Vincular à sessão Offshore</label><select id="connectSession"><option value="">Selecione a sessão já salva</option>'+state.history.slice().reverse().map(h=>'<option value="'+esc(h.id)+'">'+esc(new Date(h.date).toLocaleString('pt-BR')+' • Treino '+h.tab+' • '+labelContext(h.context)+(h.appleWorkout?' (já vinculado)':''))+'</option>').join('')+'</select><p><button class="primary" data-action="connectlink">Vincular ao histórico</button> <button data-action="connectcancel">Descartar arquivo</button></p><small>Confira se os horários e o treino correspondem. Nenhuma série, carga ou duração do cronômetro será alterada.</small>';
+ showConnectSelection();
+}
+function showConnectSelection(){
+ const w=connectPreview[Number($('#connectWorkout')?.value)],p=$('#connectSelection');if(!w||!p)return;
+ p.innerHTML='<p class="muted">'+esc(sourceLabel(w.source))+' • '+esc(new Date(w.start).toLocaleString('pt-BR'))+' a '+esc(new Date(w.end).toLocaleString('pt-BR'))+'</p>'+connectMetrics(w);
+ const available=state.history.filter(h=>!h.appleWorkout&&Math.abs(Date.parse(h.date)-Date.parse(w.end))<=2*3600000).sort((a,b)=>Math.abs(Date.parse(a.date)-Date.parse(w.end))-Math.abs(Date.parse(b.date)-Date.parse(w.end)));
+ // Sugestão apenas quando existe uma candidata inequívoca.
+ if($('#connectSession'))$('#connectSession').value=available.length===1?available[0].id:'';
+}
+async function readConnect(){
+ const file=$('#connectFile')?.files?.[0],token=++connectReadToken;
+ connectPreview=[];renderConnectPreview();
+ try{
+  if(!file)throw Error('Selecione um arquivo de treino.');
+  if(file.size>OffshoreConnect.LIMIT)throw Error('Arquivo excede 30 MB. Use um JSON com apenas os treinos desejados.');
+  const result=OffshoreConnect.parse(await file.text());
+  if(token!==connectReadToken||screen!=='Histórico')return;
+  connectPreview=result.workouts;renderConnectPreview(result.skipped);notice('Arquivo lido localmente. Confira e escolha a sessão.');
+ }catch(e){if(token===connectReadToken)notice('Offshore Connect: '+e.message)}
+}
+function commitConnect(h,value){
+ const previous=h.appleWorkout;
+ if(value)h.appleWorkout=value;else delete h.appleWorkout;
+ try{localStorage.setItem(KEY,JSON.stringify(state))}
+ catch(e){if(previous)h.appleWorkout=previous;else delete h.appleWorkout;throw Error('Não foi possível salvar localmente. Verifique o espaço disponível.')}
+}
+function linkConnect(){
+ const w=connectPreview[Number($('#connectWorkout')?.value)],h=state.history.find(x=>x.id===$('#connectSession')?.value);
+ if(!w||!h)throw Error('Escolha o treino Apple e a sessão Offshore.');
+ if(state.history.some(x=>x!==h&&OffshoreConnect.same(x.appleWorkout,w)))throw Error('Este treino Apple já está vinculado a outra sessão.');
+ if(h.appleWorkout&&OffshoreConnect.same(h.appleWorkout,w)){notice('Este treino já está vinculado a esta sessão.');return}
+ if(!confirm((h.appleWorkout?'Substituir os dados Apple desta sessão?':'Vincular os dados Apple à sessão escolhida?')+' As séries e o cronômetro originais serão preservados.'))return;
+ commitConnect(h,{...w,importedAt:new Date().toISOString()});connectPreview=[];history();notice('Dados Apple vinculados e salvos somente neste navegador.');
+}
+function unlinkConnect(id){
+ const h=state.history.find(x=>x.id===id);if(!h?.appleWorkout)return;
+ if(!confirm('Remover apenas os dados Apple desta sessão? O treino Offshore será preservado.'))return;
+ commitConnect(h,null);history();notice('Dados Apple removidos.');
+}
+function appleHistory(h){
+ const w=h.appleWorkout;if(!w)return '';
+ return '<hr><h3>Offshore Connect</h3><p class="muted">'+esc(sourceLabel(w.source))+' • '+esc(w.activity)+' • '+esc(new Date(w.end).toLocaleString('pt-BR'))+'</p>'+connectMetrics(w)+'<p class="muted">Métricas importadas; não representam leitura em tempo real. — = indisponível.</p><button class="no-print" data-action="connectunlink" data-id="'+esc(h.id)+'">Remover dados Apple</button>';
+}
 function history(){
  let html='<h2>Histórico • '+state.history.length+' sessões</h2><div class="btnrow no-print"><button data-action="screen" data-val="Relatórios">Ver desempenho</button><button data-action="screen" data-val="Dados">Backup e restauração</button></div>';
+ html+=connectCard();
  if(!state.history.length)html+='<p class="empty">Nenhuma sessão concluída ainda.</p>';
- html+=state.history.slice().reverse().map(h=>'<details class="card"><summary><strong>Treino '+esc(h.tab)+' • '+new Date(h.date).toLocaleString('pt-BR')+'</strong><br><small>'+esc(h.programName)+' • '+labelContext(h.context)+' • '+h.count+'/'+h.total+' etapas • '+fulltime(h.duration||0)+'</small></summary><p>'+esc(h.note||'')+'</p>'+(h.entries||[]).map(e=>'<p><strong>'+esc(e.name)+'</strong>: '+(e.sets||[]).map((b,i)=>'S'+(i+1)+' '+esc(b.load||'—')+'kg / '+esc(b.reps||'—')+'reps '+(b.done?'✓':'')).join(' · ')+'</p>').join('')+'</details>').join('');
+ html+=state.history.slice().reverse().map(h=>'<details class="card"><summary><strong>Treino '+esc(h.tab)+' • '+new Date(h.date).toLocaleString('pt-BR')+'</strong><br><small>'+esc(h.programName)+' • '+labelContext(h.context)+' • '+h.count+'/'+h.total+' etapas • '+fulltime(h.duration||0)+'</small></summary><p>'+esc(h.note||'')+'</p>'+(h.entries||[]).map(e=>'<p><strong>'+esc(e.name)+'</strong>: '+(e.sets||[]).map((b,i)=>'S'+(i+1)+' '+esc(b.load||'—')+'kg / '+esc(b.reps||'—')+'reps '+(b.done?'✓':'')).join(' · ')+'</p>').join('')+appleHistory(h)+'</details>').join('');
  $('#content').innerHTML=html;
 }
 function reports(){
@@ -151,7 +211,7 @@ function reports(){
 function settings(){
  const c=state.config;
  let html='<h2>Configurações e segurança</h2><div class="card"><h3>Escala e programação</h3><div class="formgrid"><div class="field"><label>Regime offshore</label><select id="scale"><option value="14" '+(c.scale===14?'selected':'')+'>14 × 14</option><option value="21" '+(c.scale===21?'selected':'')+'>14 × 21</option></select></div><div class="field"><label>Primeiro dia embarcado (referência)</label><input id="embarkDate" type="date" value="'+esc(c.embarkDate)+'"></div><div class="field"><label>Turno</label><select id="shift">'+['Diurno','Noturno','Misto'].map(x=>'<option '+(c.shift===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div><div class="field"><label>Meta de treinos por embarque</label><input id="goalShip" type="number" min="1" max="14" value="'+c.goalShip+'"></div><div class="field"><label>Meta de treinos por folga</label><input id="goalHome" type="number" min="1" max="21" value="'+c.goalHome+'"></div></div><p><button data-action="saveconfig" class="primary">Salvar escala</button></p><small>É possível alternar entre modos automaticamente ou manualmente no painel. Datas futuras são projeções, ajustáveis em caso de troca de escala.</small></div>';
- html+='<div class="card"><h3>Backup privado</h3><p class="muted">Os registros ficam neste navegador, não no repositório público. Exporte periodicamente e guarde em local seguro.</p><div class="btnrow"><button class="primary" data-action="export">Exportar backup JSON</button></div><p><label for="backupFile">Restaurar backup</label><input id="backupFile" type="file" accept=".json,application/json"></p><button data-action="restore">Restaurar arquivo</button></div>';
+ html+='<div class="card"><h3>Backup privado</h3><p class="muted">Os registros ficam neste navegador, não no repositório público. O backup inclui dados Apple vinculados, se houver. Exporte periodicamente e guarde em local seguro.</p><div class="btnrow"><button class="primary" data-action="export">Exportar backup JSON</button></div><p><label for="backupFile">Restaurar backup</label><input id="backupFile" type="file" accept=".json,application/json"></p><button data-action="restore">Restaurar arquivo</button></div>';
  let old;try{old=JSON.parse(localStorage.getItem('bordo-v1')||'null')}catch{}
  if(old?.history?.length&&!state.legacyMigrated)html+='<div class="card"><h3>Importar histórico antigo</h3><p>Foram encontrados '+old.history.length+' treinos do aplicativo anterior no mesmo navegador.</p><button data-action="migrate" class="primary">Importar histórico antigo</button></div>';
  html+='<div class="card"><h3>Instalar e usar offline</h3><p class="muted">No Safari do iPhone, use Compartilhar → Adicionar à Tela de Início. A primeira abertura online prepara os arquivos para uso offline. Links externos de execução e importadores PDF/Excel exigem conexão.</p><p><span class="tag" id="onlineTag">'+(navigator.onLine?'Conectado':'Offline')+'</span></p></div>';
@@ -161,7 +221,7 @@ function buttonAction(target){
  const act=target.dataset.action;if(!act)return;
  const val=target.dataset.val,id=target.dataset.id,kind=target.dataset.kind;
  try{switch(act){
- case 'screen':screen=val;state.screen=screen;save();layout();break;
+ case 'screen':connectPreview=[];connectReadToken++;screen=val;state.screen=screen;save();layout();break;
  case 'tab':tab=val;state.activeTab=tab;save();layout();break;
  case 'setmode':state.config.mode=val;save();layout();break;
  case 'sessionstart':{let d=draft();if(!d.session)d.session={elapsed:0,started:0};if(!d.session.started)d.session.started=Date.now();save();train();break}
@@ -182,6 +242,10 @@ function buttonAction(target){
  case 'export':download('offshore-performance-backup-'+localDate()+'.json',JSON.stringify(state,null,2),'application/json');break;
  case 'restore':restore();break;
  case 'migrate':migrateLegacy();break;
+ case 'connectread':readConnect();break;
+ case 'connectlink':linkConnect();break;
+ case 'connectcancel':connectPreview=[];connectReadToken++;history();notice('Arquivo descartado sem salvar.');break;
+ case 'connectunlink':unlinkConnect(id);break;
  case 'print':window.print();break;
  }}catch(e){notice('Não foi possível concluir: '+e.message)}
 }
@@ -223,7 +287,7 @@ function tick(){
 function download(name,text,type){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function restore(){
  const f=$('#backupFile')?.files?.[0];if(!f)throw Error('Selecione um arquivo JSON.');
- f.text().then(t=>{let v=JSON.parse(t);if(v.schema!==2||!Array.isArray(v.programs)||!Array.isArray(v.history))throw Error('Backup inválido.');if(!confirm('Substituir os registros locais atuais pelo backup?'))return;state=v;editing=null;save();screen='Painel';layout();notice('Backup restaurado.')}).catch(e=>notice('Falha na restauração: '+e.message))
+ f.text().then(t=>{let v=JSON.parse(t);if(v.schema!==2||!Array.isArray(v.programs)||!Array.isArray(v.history))throw Error('Backup inválido.');if(!confirm('Substituir os registros locais atuais pelo backup?'))return;state=v;editing=null;connectPreview=[];connectReadToken++;save();screen='Painel';layout();notice('Backup restaurado.')}).catch(e=>notice('Falha na restauração: '+e.message))
 }
 function migrateLegacy(){
  let old=JSON.parse(localStorage.getItem('bordo-v1')||'null');if(!old?.history?.length)return;
@@ -298,6 +362,8 @@ document.addEventListener('change',e=>{
  if(act==='mob'){draft().m[el.dataset.id]=el.checked;save();train()}
  if(act==='set'){let d=draft(),a=d.s[el.dataset.id]||(d.s[el.dataset.id]={}),b=a[el.dataset.n]||(a[el.dataset.n]={});b[el.dataset.field]=el.dataset.field==='done'?el.checked:el.value;if(el.dataset.field==='done'&&el.checked){const ex=activeWorkout().exercises.find(x=>x.id===el.dataset.id);if(ex)restStart(ex.rest)}save();if(el.dataset.field==='done')train()}
  if(el.id==='editTab'&&editing){editing.tab=el.value;layout()}
+ if(el.id==='connectFile'){connectPreview=[];connectReadToken++;renderConnectPreview()}
+ if(el.id==='connectWorkout')showConnectSelection();
  if(el.id==='exerciseTrend'){state.trend=el.value;save();reports()}
 });
 document.addEventListener('input',e=>{

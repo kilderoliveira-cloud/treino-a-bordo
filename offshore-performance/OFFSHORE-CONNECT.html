@@ -1,0 +1,52 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offshore Connect — Guia</title><link rel="stylesheet" href="./style.css"></head><body><main><p><a href="./">← Voltar ao Offshore Performance</a></p><h1>Offshore Connect — fase 1</h1>
+
+<section class='card'><h2>Uso imediato: Apple Saúde (sem instalar app auxiliar)</h2>
+<p>1. Finalize e salve a sessão no Offshore Performance. Finalize também o treino no Apple Watch e aguarde a sincronização com o iPhone.</p>
+<p>2. No app Saúde do iPhone, toque no perfil e procure <strong>Exportar todos os dados de saúde</strong>. Salve o ZIP em Arquivos &gt; No Meu iPhone, não num serviço público. O ZIP contém dados sensíveis além dos treinos.</p>
+<p>3. Descompacte localmente em Arquivos. Selecione apenas <code>export.xml</code> (normalmente em <code>apple_health_export</code>); não envie o ZIP a nenhum site.</p>
+<p>4. No Offshore Performance, abra Histórico &gt; Offshore Connect &gt; Importar dados do treino. Escolha o XML (limite 30 MB) e toque Ler arquivo.</p>
+<p>5. Selecione o treino Apple e a sessão Offshore correspondente, confira horários, toque Vincular e confirme. O XML é lido localmente e apenas o resumo escolhido é persistido. XMLs maiores exigem a alternativa JSON abaixo; não tente enviar seu arquivo a terceiros para reduzi-lo.</p>
+<p>6. Você pode remover apenas os dados Apple, mantendo a sessão. Apague os arquivos intermediários particulares quando não precisar deles.</p>
+
+<p>O XML lê somente elementos Workout e estatísticas associadas: tipo, início, fim, duração, calorias ativas (kcal), frequência média e máxima (bpm) quando presentes. Não lê registros avulsos de frequência cardíaca nem calcula calorias ou intensidade ausentes. Até 500 treinos válidos mais recentes; o restante é informado como ignorado. Unidades desconhecidas ficam ausentes (duração desconhecida invalida o treino).</p>
+
+</section><section class='card'><h2>Atalhos iOS: viável parcialmente</h2>
+<p>A Apple oferece o gatilho Treino do Apple Watch &gt; Finaliza; requer relógio emparelhado. No iPhone, Atalhos &gt; Automação &gt; nova automação &gt; Treino do Apple Watch &gt; Finaliza &gt; escolha tipos. Escolha execução imediata se disponível. </p>
+<p>As ações de Saúde e campos de treino disponíveis variam com iOS, permissões e dados sincronizados. O gatilho não garante acesso ao objeto Workout nem às suas estatísticas. Se a ação Buscar amostras de saúde/obter detalhes disponibilizar dados <strong>do mesmo treino</strong>, monte um Dicionário conforme o contrato abaixo, converta em JSON e salve em Arquivos &gt; No Meu iPhone. Use data ISO 8601 com fuso e números nas unidades indicadas. Se não houver dados de treino diretamente acessíveis, use o gatilho para lembrar de exportar pelo app auxiliar; não agregue amostras gerais de Saúde como se fossem do treino. Teste com o iPhone desbloqueado e depois bloqueado; pode haver atraso de sincronização e necessidade de intervenção.</p>
+<p>A importação no site permanece manual: Atalhos não grava diretamente no localStorage do Safari/PWA. Não coloque JSON, dados cardíacos ou calorias em URL, clipboard automático, webhooks ou rede. Não fornecemos um atalho pré-instalado nem afirmamos execução automática testada.</p>
+
+</section><section class='card'><h2>App auxiliar HealthKit: fonte inicial incluída</h2>
+<p>Arquivo <code>ios/OffshoreConnectApp.swift</code> é um exemplo SwiftUI para iOS 17+; ainda não compilado ou assinado neste ambiente.</p>
+<p>- Em um Mac, abra Xcode e crie novo projeto iOS App (SwiftUI), deployment target iOS 17 ou posterior.</p>
+<p>- Remova o arquivo App gerado e a ContentView de exemplo; adicione o Swift fornecido ao target. Use um identificador exclusivo e selecione a equipe de assinatura com suporte à capability.</p>
+<p>- Signing &amp; Capabilities &gt; + Capability &gt; HealthKit. Não habilite escrita nem acesso clínico. Em Info, configure Privacy – Health Share Usage Description (NSHealthShareUsageDescription): "Ler somente treinos e métricas selecionadas para exportação local ao Offshore Performance." Se o fluxo de assinatura exigir descrição de atualização, documente que não há escrita; o código pede conjunto de escrita vazio.</p>
+<p>- Conecte um iPhone físico, configure assinatura e permissões de desenvolvedor se exigidas, compile e execute. Não há binário distribuído, provisionamento nem instalação remota. Autorize somente o que quiser no Saúde. Permissões podem ser revogadas no Saúde; consulta vazia não comprova negação.</p>
+<p>- Toque Consultar treinos. O app consulta até 100 treinos dos últimos 30 dias, incluindo os sincronizados pelo Watch, e usa as estatísticas associadas ao Workout. Escolha um treino e exporte o JSON para No Meu iPhone. Importe na PWA.</p>
+<p>- O exemplo não faz sincronização em segundo plano, nem leitura ao vivo, nem adiciona app ao Apple Watch. Valide compilação, permissões, respostas vazias, correspondência dos valores com Fitness e exportação no dispositivo real antes de distribuir.</p>
+
+</section><section class='card'><h2>Contrato JSON (sem dados pessoais)</h2>
+<p>Objeto raiz: <code>schema</code> = <code>offshore-connect/v1</code>, <code>source</code> = <code>healthkit</code> ou <code>ios-shortcut</code>, <code>workouts</code> = lista de 1 até 500 objetos. Campos por treino:</p>
+
+<p>| Campo | Tipo / unidade |</p>
+
+<p>| id | string opcional; UUID HealthKit quando disponível |</p>
+<p>| activity | string obrigatória, tipo de atividade |</p>
+<p>| start, end | strings ISO 8601 com fuso (segundos obrigatórios) |</p>
+<p>| durationSec | número obrigatório, segundos de duração registrada |</p>
+<p>| activeEnergyKcal | número opcional, kcal ativas (não totais) |</p>
+<p>| avgHeartRateBpm, maxHeartRateBpm | números opcionais, batimentos/min |</p>
+<p>| effortScore | número opcional de 1 a 10, esforço explicitamente informado, não inferido de frequência cardíaca |</p>
+
+<p>Não inclua nomes, rotas, amostras brutas, identificadores do dispositivo ou toda a base Saúde. Campos extras são descartados. Ausência aparece como —, nunca como zero fictício. Origem declarada pelo arquivo não é prova de autenticidade.</p>
+
+</section><section class='card'><h2>Segurança, armazenamento e limites</h2>
+<p>Sem API de rede, servidor, login ou telemetria adicionados. Vinculação confirmada manualmente a treino já registrado, sem criar sessões fictícias; bloqueio de duplicidade por ID ou início/fim iguais. Uma sessão pode ter um resumo; substituição requer confirmação. A duração do relógio fica separada da duração do aplicativo e não altera metas, cargas, fichas ou estatísticas de sessões.</p>
+<p>O backup JSON existente inclui os dados importados; guarde-o de forma privada. Remover dados do site não altera Apple Saúde nem backups anteriores. Dados no localStorage não são criptografados pelo app e o navegador pode apagá-los. Não compartilhe arquivos de saúde no GitHub. O cache da PWA contém código e documentação, nunca o arquivo selecionado. Importação funciona offline depois de atualizar o cache.</p>
+<p>Não há alegação de conexão contínua com Apple Watch. A fase seguinte pode avaliar app auxiliar com App Intents ou observação HealthKit, respeitando permissões e limitações de execução em segundo plano.</p>
+
+</section><section class='card'><h2>Referências Apple</h2>
+<p><a href="https://support.apple.com/guide/shortcuts/event-triggers-apd932ff833f/ios" rel="noopener noreferrer">https://support.apple.com/guide/shortcuts/event-triggers-apd932ff833f/ios</a></p>
+<p><a href="https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/ios" rel="noopener noreferrer">https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/ios</a></p>
+<p><a href="https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data" rel="noopener noreferrer">https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data</a></p>
+<p><a href="https://developer.apple.com/documentation/healthkit/hkworkout/statistics(for:)" rel="noopener noreferrer">https://developer.apple.com/documentation/healthkit/hkworkout/statistics(for:)</a></p>
+</section></main></body></html>
