@@ -1,0 +1,27 @@
+name: Offshore Connect CI
+on:
+  push:
+    branches: [main, offshore-connect-fase2]
+    paths:
+      - 'offshore-performance/ios/**'
+      - 'offshore-performance/connect.js'
+      - 'offshore-performance/tests/**'
+      - '.github/workflows/offshore-connect-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check offshore-performance/app.js && node offshore-performance/tests/connect.test.cjs
+  ios-unsigned-build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and compile without signing
+        run: |
+          xcodebuild -version
+          xcodebuild -project offshore-performance/ios/OffshoreConnect.xcodeproj -scheme OffshoreConnect -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/OffshoreConnectDerivedData" CODE_SIGNING_ALLOWED=NO build
